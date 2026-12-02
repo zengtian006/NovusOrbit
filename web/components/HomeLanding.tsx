@@ -60,18 +60,10 @@ export function HomeLanding() {
   return (
     <div className="min-h-full animate-fade-in">
       {/* ------------------------------------------------------------ */}
-      {/* Top bar: browse links left, account actions right            */}
+      {/* Top bar: account actions, right-aligned                      */}
       {/* ------------------------------------------------------------ */}
       <header className="sticky top-0 z-20 border-b border-slate-200/70 dark:border-slate-800/70 bg-slate-50/85 dark:bg-slate-950/85 backdrop-blur">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center gap-2">
-          <nav className="flex items-center gap-1 text-sm">
-            <Link href="/features" className="px-3 py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800">
-              {t("Features")}
-            </Link>
-            <Link href="/guides" className="hidden sm:inline-block px-3 py-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-200/60 dark:hover:bg-slate-800">
-              {t("Guides")}
-            </Link>
-          </nav>
           <div className="ml-auto flex items-center gap-2">
             <button
               onClick={() => startSignUp("nav_sign_in")}
