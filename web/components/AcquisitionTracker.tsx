@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { useSession } from "next-auth/react";
+import { flushQueuedCta } from "@/lib/landing-analytics";
 
 const FIRST_TOUCH_KEY = "novusorbit-first-touch";
 const SENT_KEY = "novusorbit-first-touch-sent";
@@ -43,6 +44,11 @@ function detectFirstTouch(): FirstTouch {
  */
 export default function AcquisitionTracker() {
   const { status } = useSession();
+
+  // Landing CTA clicks queued before a Google sign-in redirect (see lib/landing-analytics).
+  useEffect(() => {
+    flushQueuedCta();
+  }, []);
 
   useEffect(() => {
     try {

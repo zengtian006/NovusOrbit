@@ -17,6 +17,7 @@ import {
   Upload,
 } from "lucide-react";
 import { LogoMark } from "@/components/Logo";
+import { queueCta, trackCta } from "@/lib/landing-analytics";
 
 /*
  * Signed-out home page. One job: get a visitor to upload a CV (the activation
@@ -27,16 +28,9 @@ import { LogoMark } from "@/components/Logo";
 /** Where "Try it free" lands: the first guest-enabled step (see GuestBanner). */
 const TRY_HREF = "/portfolio";
 
-/** CTA clicks go to GTM: the in-app tracker only records signed-in users. */
-function trackCta(cta: string) {
-  if (typeof window === "undefined") return;
-  const w = window as unknown as { dataLayer?: unknown[] };
-  w.dataLayer = w.dataLayer || [];
-  w.dataLayer.push({ event: "landing_cta_click", cta });
-}
-
+/** Sign-in leaves for Google at once: queue the click, it's sent on return. */
 function startSignUp(cta: string) {
-  trackCta(cta);
+  queueCta(cta);
   signIn("google", { callbackUrl: "/" });
 }
 
