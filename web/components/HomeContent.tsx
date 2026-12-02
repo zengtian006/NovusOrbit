@@ -3,7 +3,6 @@
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { signIn } from "next-auth/react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowRight,
@@ -11,7 +10,6 @@ import {
   Check,
   FileText,
   Loader2,
-  LogIn,
   MessageSquare,
   Mic,
   Plus,
@@ -19,7 +17,6 @@ import {
   Sparkles,
   Upload,
 } from "lucide-react";
-import { LogoMark } from "@/components/Logo";
 import { useJourney } from "@/components/JourneyProvider";
 import { JOURNEY_STEPS, JourneyStep, withJob } from "@/lib/journey";
 import { apiUrl } from "@/lib/api";
@@ -111,76 +108,6 @@ const STATUSES: { value: string; label: string; className: string }[] = [
 
 function statusMeta(status: string) {
   return STATUSES.find((s) => s.value === status) ?? STATUSES[0];
-}
-
-/* ------------------------------------------------------------------ */
-/* Page                                                                */
-/* ------------------------------------------------------------------ */
-
-/* ------------------------------------------------------------------ */
-/* Signed out: what NovusOrbit is, and how to start                    */
-/* ------------------------------------------------------------------ */
-
-export function HomeLanding() {
-  const { t } = useTranslation();
-  return (
-    <div className="min-h-full animate-fade-in px-6 py-12 sm:py-16">
-      <div className="max-w-3xl mx-auto text-center">
-        <LogoMark size={52} className="mx-auto mb-6" />
-        <h1 className="text-3xl sm:text-5xl font-semibold tracking-tight text-slate-900 dark:text-white">
-          {t("Your AI career assistant")}
-        </h1>
-        <p className="mt-4 text-base sm:text-lg text-slate-500 dark:text-slate-400 max-w-2xl mx-auto">
-          {t("Upload your CV once. Get matched jobs, a resume tailored to each one, and interview prep grounded in your real experience.")}
-        </p>
-        <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
-          <button
-            onClick={() => signIn("google")}
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold shadow-sm transition-colors"
-          >
-            <LogIn className="w-4 h-4" />
-            {t("Get started with Google")}
-          </button>
-          <Link
-            href="/features"
-            className="inline-flex items-center gap-2 px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 font-semibold hover:bg-white dark:hover:bg-slate-900 transition-colors"
-          >
-            {t("See how it works")}
-            <ArrowRight className="w-4 h-4" />
-          </Link>
-        </div>
-        <p className="mt-3 text-xs text-slate-400 dark:text-slate-500">{t("Free and open source.")}</p>
-      </div>
-
-      <div className="max-w-5xl mx-auto mt-14">
-        <h2 className="text-center text-xs font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500 mb-5">
-          {t("Six steps from CV to offer")}
-        </h2>
-        <ol className="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-          {JOURNEY_STEPS.map((step, i) => (
-            <li
-              key={step.id}
-              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4"
-            >
-              <div className="flex items-center gap-2.5 mb-1.5">
-                <span className="w-6 h-6 rounded-full bg-indigo-50 dark:bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 text-xs font-semibold flex items-center justify-center">
-                  {i + 1}
-                </span>
-                <span className="text-sm font-semibold text-slate-900 dark:text-slate-100">{t(step.label)}</span>
-                <step.icon className="w-4 h-4 ml-auto text-slate-300 dark:text-slate-600" />
-              </div>
-              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">{t(step.hint)}</p>
-            </li>
-          ))}
-        </ol>
-        <p className="mt-8 text-center text-sm text-slate-500 dark:text-slate-400">
-          <Link href="/guides" className="text-indigo-600 dark:text-indigo-400 hover:underline">
-            {t("Read our career guides")}
-          </Link>
-        </p>
-      </div>
-    </div>
-  );
 }
 
 /* ------------------------------------------------------------------ */
