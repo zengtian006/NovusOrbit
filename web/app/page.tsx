@@ -1,5 +1,6 @@
 import { auth } from "@/lib/auth";
-import { HomeDashboard, HomeLanding } from "@/components/HomeContent";
+import { HomeDashboard } from "@/components/HomeContent";
+import { HomeLanding } from "@/components/HomeLanding";
 
 /**
  * Home: a job-search dashboard when signed in, a landing page otherwise.

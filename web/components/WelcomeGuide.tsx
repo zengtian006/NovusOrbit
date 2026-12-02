@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { useSession } from "next-auth/react";
 import { useTranslation } from "react-i18next";
 import {
   ArrowLeft,
@@ -256,6 +257,7 @@ export default function WelcomeGuide() {
   const pathname = usePathname();
   const router = useRouter();
   const { trackEvent } = useAnalytics();
+  const { status } = useSession();
 
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState(0);
@@ -271,6 +273,8 @@ export default function WelcomeGuide() {
   useEffect(() => {
     if (open || autoShown.current) return;
     if (HIDDEN_PREFIXES.some((p) => pathname?.startsWith(p))) return;
+    // Signed-out home is the landing page: let its own CTAs do the talking.
+    if (pathname === "/" && status !== "authenticated") return;
     if (readFlag("local", DISMISSED_KEY) || readFlag("session", SESSION_KEY)) return;
     // Let the page paint first so the guide doesn't feel like a wall.
     const timer = setTimeout(() => {
@@ -281,7 +285,7 @@ export default function WelcomeGuide() {
       setOpen(true);
     }, 600);
     return () => clearTimeout(timer);
-  }, [pathname, open]);
+  }, [pathname, open, status]);
 
   // Reopen from the sidebar at any time.
   useEffect(() => {
