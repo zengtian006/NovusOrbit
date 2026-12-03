@@ -13,6 +13,7 @@ Environment:
     RATE_LIMIT_ENABLED=false            turn every limit off (default on)
     RATE_LIMIT_MULTIPLIER=2             scale every per-user limit
     RATE_LIMIT_GLOBAL_DAILY=3000        site-wide cap on limited requests per 24h (0 = off)
+    RATE_LIMIT_NEW_GUESTS_PER_IP=20     new guest ids handed out per IP per 24h
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ BUCKETS: dict[str, Bucket] = {
     "resume": Bucket(limit=100, window=DAY, anon_limit=0, label="resume edits"),
     "tts": Bucket(limit=20, window=DAY, anon_limit=0, label="narrations"),
     "upload": Bucket(limit=30, window=DAY, anon_limit=2, label="document uploads"),
+    "feedback": Bucket(limit=10, window=DAY, anon_limit=3, label="feedback messages"),
 }
 
 
@@ -71,6 +73,13 @@ def _global_daily() -> int:
         return max(0, int(os.getenv("RATE_LIMIT_GLOBAL_DAILY", "3000")))
     except ValueError:
         return 3000
+
+
+def _new_guests_per_ip_daily() -> int:
+    try:
+        return max(0, int(os.getenv("RATE_LIMIT_NEW_GUESTS_PER_IP", "20")))
+    except ValueError:
+        return 20
 
 
 class RateLimitExceeded(Exception):
@@ -156,6 +165,20 @@ def check(bucket_name: str, client_ip: Optional[str]) -> None:
                 "Please try again later.",
                 retry_after=wait,
             )
+
+
+def allow_new_guest(client_ip: Optional[str]) -> bool:
+    """Whether this IP may be handed another guest id (each one gets its own data folder).
+
+    Without this, a client that drops its cookie on every request could create
+    unlimited guest folders and sidestep the per-guest limits.
+    """
+    if not _enabled():
+        return True
+    limit = int(_new_guests_per_ip_daily() * _multiplier())
+    if limit <= 0:
+        return False
+    return _limiter.hit(f"guest_new:ip:{client_ip or 'unknown'}", limit, DAY) is None
 
 
 def client_ip_from_headers(headers, fallback: Optional[str]) -> Optional[str]:

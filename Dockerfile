@@ -120,6 +120,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     bash \
     && rm -rf /var/lib/apt/lists/*
 
+# Unprivileged user. supervisord starts as root (entrypoint fixes volume ownership)
+# and runs the backend and frontend as this user.
+RUN useradd --system --uid 10001 --create-home --shell /usr/sbin/nologin app
+
 # Copy only the Node.js binary from frontend-builder (npm/npx aren't needed at runtime)
 COPY --from=frontend-builder /usr/local/bin/node /usr/local/bin/node
 RUN node --version
@@ -131,12 +135,12 @@ COPY --from=python-base /usr/local/bin /usr/local/bin
 # Copy the Next.js standalone server (output: "standalone" in next.config.js).
 # It contains server.js plus only the node_modules the server actually uses;
 # static assets and public/ must be copied alongside it.
-COPY --from=frontend-builder /app/web/.next/standalone ./web/
-COPY --from=frontend-builder /app/web/.next/static ./web/.next/static
-COPY --from=frontend-builder /app/web/public ./web/public
+COPY --from=frontend-builder --chown=app:app /app/web/.next/standalone ./web/
+COPY --from=frontend-builder --chown=app:app /app/web/.next/static ./web/.next/static
+COPY --from=frontend-builder --chown=app:app /app/web/public ./web/public
 # Prisma's generated client + query engine are loaded dynamically, so copy them
 # explicitly in case output tracing misses the native engine
-COPY --from=frontend-builder /app/web/node_modules/.prisma ./web/node_modules/.prisma
+COPY --from=frontend-builder --chown=app:app /app/web/node_modules/.prisma ./web/node_modules/.prisma
 
 # Copy application source code
 COPY src/ ./src/
@@ -149,7 +153,8 @@ COPY requirements.txt ./
 RUN mkdir -p \
     data/user/logs \
     data/user/settings \
-    data/portfolios
+    data/portfolios && \
+    chown -R app:app data
 
 # Create supervisord configuration for running both services
 # Log output goes to stdout/stderr so docker logs can capture them
@@ -163,6 +168,7 @@ RUN mkdir -p /etc/supervisor/conf.d && \
     printf '[program:backend]\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'command=/bin/bash /app/start-backend.sh\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'directory=/app\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
+    printf 'user=app\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'autostart=true\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'autorestart=true\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'stdout_logfile=/dev/fd/1\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
@@ -174,6 +180,7 @@ RUN mkdir -p /etc/supervisor/conf.d && \
     printf '[program:frontend]\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'command=/bin/bash /app/start-frontend.sh\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'directory=/app/web\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
+    printf 'user=app\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'autostart=true\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'autorestart=true\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
     printf 'startsecs=5\n' >> /etc/supervisor/conf.d/novusorbit.conf && \
@@ -255,6 +262,11 @@ RUN printf '#!/bin/bash\n\
     echo "Checking data directories..."\n\
     if [ ! -f "/app/data/user/user_history.json" ]; then\n\
     python -c "from pathlib import Path; from src.services.setup import init_user_directories; init_user_directories(Path('"'"'/app'"'"'))" 2>/dev/null || echo "Directory init skipped"\n\
+    fi\n\
+    \n\
+    # Volumes mounted from the host may be root-owned; the app runs as uid 10001\n\
+    if [ "$(stat -c %%u /app/data/user 2>/dev/null)" != "10001" ]; then\n\
+    chown -R 10001:10001 /app/data 2>/dev/null || echo "WARNING: could not fix /app/data ownership"\n\
     fi\n\
     \n\
     echo "============================================"\n\

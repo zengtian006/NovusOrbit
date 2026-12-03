@@ -9,7 +9,6 @@ import asyncio
 from datetime import datetime
 import os
 from pathlib import Path
-import shutil
 import sys
 import traceback
 
@@ -26,7 +25,7 @@ from fastapi import (
 )
 from pydantic import BaseModel
 
-from src.api.auth_deps import deny_guest, guest_single_cv, require_admin
+from src.api.auth_deps import deny_guest, guest_single_cv, require_admin, require_same_origin
 from src.services.rate_limit import rate_limit
 from src.api.utils.progress_broadcaster import ProgressBroadcaster
 from src.api.utils.task_id_manager import TaskIDManager
@@ -552,12 +551,52 @@ async def upload_files(
             "message": f"Uploaded {len(uploaded_files)} files. Processing in background.",
             "files": uploaded_files,
         }
+    except HTTPException:
+        raise
     except ValueError:
         raise HTTPException(status_code=404, detail=f"Knowledge base '{kb_name}' not found")
     except Exception as e:
         # Unexpected failure (Server error)
         formatted_error = format_exception_message(e)
         raise HTTPException(status_code=500, detail=formatted_error) from e
+
+
+def _validate_kb_name(name: str) -> None:
+    """Reject names that could escape the knowledge base directory."""
+    if (
+        not name.strip()
+        or len(name) > 100
+        or name.startswith(".")
+        or any(c in name for c in '/\\\x00')
+    ):
+        raise HTTPException(status_code=400, detail="Invalid knowledge base name")
+
+
+def _save_upload(file: UploadFile, raw_dir: Path) -> str:
+    """Save an upload under a sanitized name, enforcing the size limit while streaming."""
+    try:
+        filename = DocumentValidator.validate_upload_safety(file.filename or "", None)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=f"Invalid file '{file.filename}': {e}") from e
+    file_path = raw_dir / filename
+    written = 0
+    try:
+        with open(file_path, "wb") as buffer:
+            while chunk := file.file.read(8192):
+                written += len(chunk)
+                if written > DocumentValidator.MAX_FILE_SIZE:
+                    size_str = format_bytes_human_readable(DocumentValidator.MAX_FILE_SIZE)
+                    raise HTTPException(
+                        status_code=400, detail=f"File '{filename}' exceeds maximum size limit of {size_str}"
+                    )
+                buffer.write(chunk)
+        DocumentValidator.validate_upload_safety(filename, written)
+    except (HTTPException, ValueError) as e:
+        file_path.unlink(missing_ok=True)
+        if isinstance(e, ValueError):
+            raise HTTPException(status_code=400, detail=f"Invalid file '{filename}': {e}") from e
+        raise
+    return filename
 
 
 @router.post("/create", dependencies=[Depends(guest_single_cv), Depends(rate_limit("upload"))])
@@ -568,6 +607,13 @@ async def create_knowledge_base(
     rag_provider: str = Form("raganything"),
 ):
     """Create a new knowledge base and initialize it with files."""
+    _validate_kb_name(name)
+    for file in files:
+        try:
+            DocumentValidator.validate_upload_safety(file.filename or "", None)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=f"Invalid file '{file.filename}': {e}") from e
+
     try:
         manager = get_kb_manager()
         if name in manager.list_knowledge_bases():
@@ -621,10 +667,7 @@ async def create_knowledge_base(
 
         uploaded_files = []
         for file in files:
-            file_path = initializer.raw_dir / file.filename
-            with open(file_path, "wb") as buffer:
-                shutil.copyfileobj(file.file, buffer)
-            uploaded_files.append(file.filename)
+            uploaded_files.append(_save_upload(file, initializer.raw_dir))
 
         progress_tracker.update(
             ProgressStage.PROCESSING_DOCUMENTS,
@@ -677,7 +720,7 @@ async def clear_progress(kb_name: str):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.websocket("/{kb_name}/progress/ws")
+@router.websocket("/{kb_name}/progress/ws", dependencies=[Depends(require_same_origin)])
 async def websocket_progress(websocket: WebSocket, kb_name: str):
     """WebSocket endpoint for real-time progress updates"""
     await websocket.accept()
@@ -749,7 +792,7 @@ async def websocket_progress(websocket: WebSocket, kb_name: str):
     except Exception as e:
         logger.debug(f"Progress WS error: {e}")
         try:
-            await websocket.send_json({"type": "error", "message": str(e)})
+            await websocket.send_json({"type": "error", "message": "Progress updates are unavailable"})
         except:
             pass
     finally:
