@@ -34,7 +34,14 @@ export async function POST(request: NextRequest) {
         try {
             response = await fetch(`${backendUrl}/api/feedback`, {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: {
+                    "Content-Type": "application/json",
+                    // Pass the visitor's address on so the backend rate limit
+                    // counts per visitor, not per this container (127.0.0.1).
+                    ...(request.headers.get("x-forwarded-for")
+                        ? { "X-Forwarded-For": request.headers.get("x-forwarded-for") as string }
+                        : {}),
+                },
                 body: JSON.stringify({
                     name,
                     email,
