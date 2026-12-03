@@ -12,10 +12,11 @@ from email.mime.multipart import MIMEMultipart
 from datetime import datetime
 import os
 
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, EmailStr
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, EmailStr, Field
 
 from src.logging import get_logger
+from src.services.rate_limit import rate_limit
 from src.services.user_context import USER_DATA_ROOT
 
 logger = get_logger("API.Feedback")
@@ -36,10 +37,10 @@ def _save_feedback(record: dict) -> None:
 
 
 class FeedbackRequest(BaseModel):
-    name: str
+    name: str = Field(max_length=100)
     email: EmailStr
-    message: str
-    timestamp: str | None = None
+    message: str = Field(max_length=5000)
+    timestamp: str | None = Field(default=None, max_length=64)
 
 
 class FeedbackResponse(BaseModel):
@@ -47,7 +48,7 @@ class FeedbackResponse(BaseModel):
     message: str
 
 
-@router.post("/feedback", response_model=FeedbackResponse)
+@router.post("/feedback", response_model=FeedbackResponse, dependencies=[Depends(rate_limit("feedback"))])
 async def submit_feedback(feedback: FeedbackRequest):
     """
     Submit user feedback and send email notification
@@ -207,10 +208,7 @@ This is an automated message from NovusOrbit feedback system.
             
     except Exception as e:
         logger.error(f"Error processing feedback: {str(e)}")
-        raise HTTPException(
-            status_code=500,
-            detail=f"Failed to process feedback: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail="Failed to process feedback")
 
 
 @router.get("/feedback/health")

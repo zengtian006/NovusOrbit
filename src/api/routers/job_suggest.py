@@ -228,6 +228,23 @@ async def get_job_detail(request: JobDetailRequest):
 # === Scrape Job Description ===
 
 
+def _scraper_for_url(url: str):
+    """Pick the scraper by the URL's real hostname; None for anything else (prevents SSRF)."""
+    from urllib.parse import urlparse
+
+    from src.mcp.scrapers.indeed import IndeedScraper
+    from src.mcp.scrapers.linkedin import LinkedInScraper
+
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if parsed.scheme != "https":
+        return None
+    for domain, cls in (("indeed.com", IndeedScraper), ("linkedin.com", LinkedInScraper)):
+        if host == domain or host.endswith("." + domain):
+            return cls
+    return None
+
+
 @router.post("/scrape-jd", dependencies=[Depends(rate_limit("job_detail"))])
 async def scrape_job_description(request: ScrapeJobDescriptionRequest):
     """
@@ -242,32 +259,16 @@ async def scrape_job_description(request: ScrapeJobDescriptionRequest):
         raise HTTPException(status_code=400, detail="Job URL is required")
 
     try:
-        from src.mcp.scrapers.indeed import IndeedScraper
-        from src.mcp.scrapers.linkedin import LinkedInScraper
-
         url = request.url
-        source = (request.source or "").lower()
+        scraper_cls = _scraper_for_url(url)
+        if scraper_cls is None:
+            raise ValueError("Only Indeed and LinkedIn job URLs can be scraped")
 
         result = {}
-        scraper = None
+        scraper = scraper_cls()
 
         try:
-            if "indeed.com" in url or source == "indeed":
-                scraper = IndeedScraper()
-                result = await scraper.get_job_details(url)
-            elif "linkedin.com" in url or source == "linkedin":
-                scraper = LinkedInScraper()
-                result = await scraper.get_job_details(url)
-            else:
-                # Try both, prefer Indeed
-                try:
-                    scraper = IndeedScraper()
-                    result = await scraper.get_job_details(url)
-                except Exception:
-                    if scraper:
-                        await scraper.close()
-                    scraper = LinkedInScraper()
-                    result = await scraper.get_job_details(url)
+            result = await scraper.get_job_details(url)
         finally:
             if scraper:
                 await scraper.close()

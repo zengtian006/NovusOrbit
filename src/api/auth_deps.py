@@ -16,6 +16,10 @@ install), these checks are skipped so self-hosting keeps working.
 
 from __future__ import annotations
 
+import os
+import re
+from urllib.parse import urlparse
+
 from fastapi import HTTPException, WebSocketException, status
 from starlette.requests import HTTPConnection
 
@@ -32,6 +36,30 @@ def _deny(conn: HTTPConnection, code: int, message: str):
     if conn.scope["type"] == "websocket":
         return WebSocketException(code=status.WS_1008_POLICY_VIOLATION, reason=message)
     return HTTPException(status_code=code, detail=message)
+
+
+_LOCAL_ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$")
+
+
+def _origin_allowed(origin: str, host: str) -> bool:
+    if urlparse(origin).netloc.lower() == host.lower():
+        return True
+    extra = [o.strip().rstrip("/") for o in os.getenv("CORS_ALLOW_ORIGINS", "").split(",") if o.strip()]
+    return origin.rstrip("/") in extra or bool(_LOCAL_ORIGIN_RE.match(origin))
+
+
+async def require_same_origin(conn: HTTPConnection) -> None:
+    """Block cross-site WebSocket handshakes from browsers (they always send an Origin header).
+
+    Clients without an Origin header (scripts, curl) are not browsers, so they pass.
+    The session cookie is SameSite=Lax already; this is defence in depth.
+    """
+    origin = conn.headers.get("origin")
+    if not origin:
+        return
+    host = conn.headers.get("x-forwarded-host") or conn.headers.get("host") or ""
+    if not _origin_allowed(origin, host.split(",")[0].strip()):
+        raise _deny(conn, status.HTTP_403_FORBIDDEN, "Cross-origin WebSocket connections are not allowed")
 
 
 async def require_visitor(conn: HTTPConnection) -> None:
@@ -100,6 +128,7 @@ __all__ = [
     "guest_single_cv",
     "require_admin",
     "require_admin_for_writes",
+    "require_same_origin",
     "require_user",
     "require_visitor",
 ]

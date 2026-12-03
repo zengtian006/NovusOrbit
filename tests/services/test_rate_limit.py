@@ -68,9 +68,9 @@ def test_signed_in_users_are_counted_separately():
             reset_current_user_id(token)
 
 
-def test_signed_out_visitors_can_only_chat_and_upload():
+def test_signed_out_visitors_can_only_chat_upload_and_send_feedback():
     tryable = {name for name, b in rl.BUCKETS.items() if b.anon_limit > 0}
-    assert tryable == {"chat", "upload"}
+    assert tryable == {"chat", "upload", "feedback"}
     for name in rl.BUCKETS.keys() - tryable:
         with pytest.raises(RateLimitExceeded) as e:
             check(name, "1.1.1.1")

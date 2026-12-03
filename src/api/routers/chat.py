@@ -9,12 +9,13 @@ REST endpoints for session operations.
 from pathlib import Path
 import sys
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
 
 _project_root = Path(__file__).parent.parent.parent.parent
 sys.path.insert(0, str(_project_root))
 
 from src.agents.chat import ChatAgent, SessionManager
+from src.api.auth_deps import require_same_origin
 from src.logging import get_logger
 from src.services.rate_limit import RateLimitExceeded, check as check_rate_limit, client_ip_from_headers
 from src.services.config import load_config_with_main
@@ -30,6 +31,30 @@ router = APIRouter()
 
 # Initialize session manager
 session_manager = SessionManager()
+
+# Input caps: every message is an LLM call, so unbounded input is unbounded cost.
+MAX_MESSAGE_CHARS = 4000
+MAX_HISTORY_MESSAGES = 20
+MAX_HISTORY_MESSAGE_CHARS = 4000
+GENERIC_ERROR = "Something went wrong. Please try again."
+
+
+def sanitize_history(history) -> list[dict]:
+    """Keep only recent user/assistant turns with bounded text.
+
+    The client may send its own history; a forged "system" turn would otherwise
+    be passed to the model as if it were ours.
+    """
+    if not isinstance(history, list):
+        return []
+    cleaned = []
+    for item in history[-MAX_HISTORY_MESSAGES:]:
+        if not isinstance(item, dict):
+            continue
+        role, content = item.get("role"), item.get("content")
+        if role in ("user", "assistant") and isinstance(content, str):
+            cleaned.append({"role": role, "content": content[:MAX_HISTORY_MESSAGE_CHARS]})
+    return cleaned
 
 
 # =============================================================================
@@ -89,7 +114,7 @@ async def delete_session(session_id: str):
 # =============================================================================
 
 
-@router.websocket("/chat")
+@router.websocket("/chat", dependencies=[Depends(require_same_origin)])
 async def websocket_chat(websocket: WebSocket):
     """
     WebSocket endpoint for chat with session and context management.
@@ -118,6 +143,9 @@ async def websocket_chat(websocket: WebSocket):
         while True:
             # Receive message
             data = await websocket.receive_json()
+            if not isinstance(data, dict) or not isinstance(data.get("message", ""), str):
+                await websocket.send_json({"type": "error", "message": "Invalid message"})
+                continue
             message = data.get("message", "").strip()
             session_id = data.get("session_id")
             explicit_history = data.get("history")  # Optional override
@@ -127,6 +155,11 @@ async def websocket_chat(websocket: WebSocket):
 
             if not message:
                 await websocket.send_json({"type": "error", "message": "Message is required"})
+                continue
+            if len(message) > MAX_MESSAGE_CHARS:
+                await websocket.send_json(
+                    {"type": "error", "message": f"Message is too long (max {MAX_MESSAGE_CHARS} characters)"}
+                )
                 continue
 
             try:
@@ -182,13 +215,15 @@ async def websocket_chat(websocket: WebSocket):
 
                 # Build history from session or explicit override
                 if explicit_history is not None:
-                    history = explicit_history
+                    history = sanitize_history(explicit_history)
                 else:
                     # Get history from session messages
-                    history = [
-                        {"role": msg["role"], "content": msg["content"]}
-                        for msg in session.get("messages", [])
-                    ]
+                    history = sanitize_history(
+                        [
+                            {"role": msg["role"], "content": msg["content"]}
+                            for msg in session.get("messages", [])
+                        ]
+                    )
 
                 # Add user message to session
                 session_manager.add_message(
@@ -291,14 +326,14 @@ async def websocket_chat(websocket: WebSocket):
                 logger.info(f"Chat completed: session={session_id}, {len(full_response)} chars")
 
             except Exception as e:
-                logger.error(f"Chat processing error: {e}")
-                await websocket.send_json({"type": "error", "message": str(e)})
+                logger.error(f"Chat processing error: {e}", exc_info=True)
+                await websocket.send_json({"type": "error", "message": GENERIC_ERROR})
 
     except WebSocketDisconnect:
         logger.debug("Client disconnected from chat")
     except Exception as e:
         logger.error(f"WebSocket error: {e}")
         try:
-            await websocket.send_json({"type": "error", "message": str(e)})
+            await websocket.send_json({"type": "error", "message": GENERIC_ERROR})
         except Exception:
             pass

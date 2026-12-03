@@ -4,9 +4,11 @@ from pathlib import Path
 
 import asyncio
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from src.api.routers import (
     chat,
@@ -21,7 +23,7 @@ from src.api.routers import (
     system,
 )
 from src.api.auth_deps import require_admin, require_admin_for_writes, require_user, require_visitor
-from src.api.user_middleware import UserContextMiddleware
+from src.api.user_middleware import UserContextMiddleware, auth_available, auth_database_configured, is_admin_user, require_auth
 from src.logging import get_logger
 from src.services.user_context import user_data_dir
 
@@ -37,6 +39,11 @@ async def lifespan(app: FastAPI):
     """
     # Execute on startup
     logger.info("Application startup")
+
+    # Fail closed: with REQUIRE_AUTH set, a missing sign-in database must stop the
+    # app instead of silently running every route (including admin) without checks.
+    if require_auth() and not auth_database_configured():
+        raise RuntimeError("REQUIRE_AUTH is set but DATABASE_URL is not a MongoDB URL")
 
     # One-time move of pre-per-user shared data into the first admin's account
     # (no-op unless MIGRATE_LEGACY_DATA=1; idempotent)
@@ -89,6 +96,44 @@ app = FastAPI(
     redirect_slashes=False,
 )
 
+MAX_JSON_BODY_BYTES = 1_000_000
+
+
+class JsonBodyLimitMiddleware:
+    """Reject oversized JSON bodies up front (uploads use multipart and have their own limits)."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            headers = {k: v for k, v in scope["headers"]}
+            if b"application/json" in headers.get(b"content-type", b""):
+                try:
+                    length = int(headers.get(b"content-length", b"0"))
+                except ValueError:
+                    length = 0
+                if length > MAX_JSON_BODY_BYTES:
+                    response = JSONResponse({"detail": "Request body too large"}, status_code=413)
+                    await response(scope, receive, send)
+                    return
+        await self.app(scope, receive, send)
+
+
+@app.exception_handler(StarletteHTTPException)
+async def hide_server_error_details(request: Request, exc: StarletteHTTPException):
+    """Log 5xx details but show them only to admins; other users get a generic message."""
+    if exc.status_code >= 500:
+        logger.error(f"{request.method} {request.url.path} -> {exc.status_code}: {exc.detail}")
+        from src.services.user_context import get_current_user_id
+
+        user_id = get_current_user_id()
+        is_admin = bool(user_id) and await is_admin_user(user_id)
+        if not is_admin and auth_available():
+            return JSONResponse({"detail": "Something went wrong. Please try again."}, status_code=exc.status_code)
+    return await http_exception_handler(request, exc)
+
+
 # Configure CORS
 # Production serves the frontend and API from one origin (Caddy), so CORS only
 # matters in local development, where the frontend (:3782) calls the backend
@@ -120,6 +165,7 @@ except Exception:
 # Identify the signed-in user (NextAuth session cookie) for per-user data.
 # The middleware never rejects requests; access rules are router dependencies.
 app.add_middleware(UserContextMiddleware)
+app.add_middleware(JsonBodyLimitMiddleware)
 
 
 @app.get("/api/outputs/{file_path:path}", include_in_schema=False, dependencies=[Depends(require_user)])

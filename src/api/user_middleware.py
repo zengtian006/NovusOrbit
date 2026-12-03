@@ -26,7 +26,10 @@ import secrets
 import time
 from typing import Any, Optional
 
+from starlette.datastructures import Headers
+
 from src.logging import get_logger
+from src.services.rate_limit import allow_new_guest, client_ip_from_headers
 from src.services.user_context import GUEST_PREFIX, reset_current_user_id, set_current_user_id
 
 logger = get_logger("UserContext")
@@ -178,9 +181,12 @@ class UserContextMiddleware:
             if guest_value:
                 user_id = GUEST_PREFIX + guest_value
             elif scope["type"] == "http" and scope.get("path", "").startswith(GUEST_PATH_PREFIXES):
-                guest_value = secrets.token_urlsafe(16)
-                user_id = GUEST_PREFIX + guest_value
-                set_cookie = _guest_cookie_header(scope, guest_value, GUEST_COOKIE_MAX_AGE)
+                client = scope.get("client")
+                ip = client_ip_from_headers(Headers(scope=scope), client[0] if client else None)
+                if allow_new_guest(ip):
+                    guest_value = secrets.token_urlsafe(16)
+                    user_id = GUEST_PREFIX + guest_value
+                    set_cookie = _guest_cookie_header(scope, guest_value, GUEST_COOKIE_MAX_AGE)
 
         ctx = set_current_user_id(user_id)
 
@@ -195,9 +201,23 @@ class UserContextMiddleware:
             reset_current_user_id(ctx)
 
 
-def auth_available() -> bool:
-    """True when sign-in works (NextAuth MongoDB reachable). Local installs without it run open."""
+def auth_database_configured() -> bool:
+    """True when the NextAuth MongoDB URL is configured (the connection is made lazily)."""
     return _get_db() is not None
+
+
+def require_auth() -> bool:
+    """REQUIRE_AUTH=true: never fall back to open access, even if the sign-in database is missing."""
+    return os.getenv("REQUIRE_AUTH", "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def auth_available() -> bool:
+    """True when access rules apply (NextAuth MongoDB configured, or REQUIRE_AUTH is set).
+
+    Local installs without MongoDB run open unless REQUIRE_AUTH is set, in which
+    case every protected route denies access when sign-in can't be verified.
+    """
+    return require_auth() or _get_db() is not None
 
 
 _admin_cache: dict[str, tuple[bool, float]] = {}
